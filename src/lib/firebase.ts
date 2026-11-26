@@ -2,11 +2,14 @@ import { initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithRedirect,
   updateProfile,
+  User as FirebaseUser,
 } from 'firebase/auth';
 import {
   doc,
@@ -56,11 +59,19 @@ googleAuthProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
+export function isAuthUserVerified(user: FirebaseUser | null): boolean {
+  if (!user || !user.email) return false;
+  if (user.emailVerified) return true;
+  return user.providerData.some((p) => p?.providerId === 'password');
+}
+
 export {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithRedirect,
   updateProfile,
 };
 

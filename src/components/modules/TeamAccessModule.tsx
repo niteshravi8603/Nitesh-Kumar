@@ -421,8 +421,11 @@ export const TeamAccessModule: React.FC = () => {
               <h2 className="text-lg font-bold tracking-tight text-slate-900">
                 Staff &amp; User Management
               </h2>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                <ShieldCheck className="h-3 w-3 text-emerald-600" />
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                 Multi-Tenant Cloud RLS Active
               </span>
             </div>
@@ -1030,7 +1033,7 @@ export const TeamAccessModule: React.FC = () => {
                             ) : null}
                           </p>
                           {matchedStaff && (
-                            <span className="inline-block rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-mono text-indigo-700">
+                            <span className="block text-[11px] font-mono text-indigo-700">
                               {matchedStaff.staffId || 'Staff'} · {matchedStaff.designation}
                             </span>
                           )}

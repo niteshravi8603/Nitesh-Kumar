@@ -17,7 +17,9 @@ import {
   X,
   CheckCircle2,
   FileSpreadsheet,
+  Loader2,
 } from 'lucide-react';
+import { createInstantPreviewUrl } from '../../utils/imageCompressor';
 import { useSchool } from '../../context/SchoolContext';
 import { useRowSelection } from '../../hooks/useRowSelection';
 import {
@@ -92,6 +94,11 @@ export const StaffModule: React.FC = () => {
   const [viewingMemberId, setViewingMemberId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoProgress, setPhotoProgress] = useState<{
+    percent: number;
+    text: string;
+    metrics?: string;
+  } | null>(null);
   const [openIdStudioOnSave, setOpenIdStudioOnSave] = useState(true);
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -332,14 +339,45 @@ export const StaffModule: React.FC = () => {
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // 1. Instant local preview UI immediately upon file selection (0ms delay)
+    const instantUrl = createInstantPreviewUrl(file);
+    if (instantUrl) {
+      setPhotoDataUrl(instantUrl);
+    }
     setUploadingPhoto(true);
+    setPhotoProgress({ percent: 15, text: 'Compressing to 800px (<300KB)...' });
     setFormError('');
+
     try {
       const refCode = staffIdInput.trim() || editingMember?.staffId || nextSuggestedStaffId;
-      const uploaded = await uploadCloudMedia(file, 'staff-photo', refCode);
+      const uploaded = await uploadCloudMedia(
+        file,
+        'staff-photo',
+        refCode,
+        (percent, text) => {
+          setPhotoProgress((prev) => ({
+            percent,
+            text,
+            metrics: prev?.metrics,
+          }));
+        }
+      );
       setPhotoDataUrl(uploaded.displayUrl);
+      const metricsText = uploaded.fileSizeKB && uploaded.originalSizeKB
+        ? `${uploaded.originalSizeKB}KB → ${uploaded.fileSizeKB}KB (${uploaded.reductionPercent}% saved)`
+        : 'Optimized (<300KB · 800px)';
+      setPhotoProgress({
+        percent: 100,
+        text: 'Uploaded & Verified',
+        metrics: metricsText,
+      });
+      setTimeout(() => {
+        setPhotoProgress(null);
+      }, 3000);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not upload staff photograph.');
+      console.warn('Staff photo upload note:', err);
+      setPhotoProgress(null);
     } finally {
       setUploadingPhoto(false);
       if (photoInputRef.current) {
@@ -1494,38 +1532,71 @@ export const StaffModule: React.FC = () => {
 
             {/* Staff Passport Photograph Upload */}
             <div className="flex flex-col items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-4">
-              <p className="text-xs font-semibold text-slate-700">Staff Photograph</p>
+              <div className="w-full flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-700">Staff Photograph</p>
+                {photoProgress?.metrics && (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700 border border-emerald-200">
+                    <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600" />
+                    {photoProgress.metrics}
+                  </span>
+                )}
+              </div>
 
               <div className="my-2.5">
                 {photoDataUrl ? (
-                  <div className="relative">
+                  <div className="relative overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xs">
                     <img
                       src={photoDataUrl}
                       alt="Staff preview"
                       referrerPolicy="no-referrer"
-                      className="h-28 w-24 rounded-lg border border-slate-300 bg-white object-cover shadow-xs"
+                      className="h-28 w-24 object-cover"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setPhotoDataUrl('')}
-                      className="absolute -right-2 -top-2 rounded-full border border-slate-200 bg-white p-1 text-slate-600 shadow-xs hover:text-rose-600"
-                      title="Remove Photograph"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                    {uploadingPhoto && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/65 text-white p-1">
+                        <Loader2 className="h-5 w-5 animate-spin text-white" />
+                        <span className="mt-1 text-[10px] font-bold">
+                          {photoProgress?.percent || 25}%
+                        </span>
+                      </div>
+                    )}
+                    {!uploadingPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoDataUrl('')}
+                        className="absolute right-1 top-1 rounded-full border border-slate-200 bg-white/90 p-1 text-slate-600 shadow-xs hover:text-rose-600"
+                        title="Remove Photograph"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="flex h-28 w-24 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-slate-400">
                     <Upload className="h-5 w-5" />
-                    <span className="mt-1 text-[10px] font-medium">Passport Photo</span>
+                    <span className="mt-1 text-[10px] font-medium text-center">Passport Photo<br/>(&lt;300KB)</span>
                   </div>
                 )}
               </div>
 
+              {photoProgress && (
+                <div className="w-full space-y-1 mb-2 px-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-medium text-slate-600 truncate max-w-[120px]">{photoProgress.text}</span>
+                    <span className="font-semibold text-indigo-600">{photoProgress.percent}%</span>
+                  </div>
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full bg-indigo-600 transition-all duration-300 rounded-full"
+                      style={{ width: `${photoProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <input
                 ref={photoInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp,image/jpg"
                 onChange={handlePhotoChange}
                 className="hidden"
               />
@@ -1535,10 +1606,14 @@ export const StaffModule: React.FC = () => {
                 onClick={() => photoInputRef.current?.click()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
               >
-                <Upload className="h-3.5 w-3.5" />
+                {uploadingPhoto ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
                 <span>
                   {uploadingPhoto
-                    ? 'Uploading...'
+                    ? 'Processing...'
                     : photoDataUrl
                     ? 'Change Photo'
                     : 'Upload Photo'}

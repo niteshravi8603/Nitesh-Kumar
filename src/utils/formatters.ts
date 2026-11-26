@@ -215,63 +215,19 @@ export function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export function fileToCompressedDataUrl(
-  file: File,
-  maxDimension = 640,
-  quality = 0.78
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      if (file.size > 800 * 1024) {
-        reject(new Error('Document file must be an image or a PDF smaller than 800 KB.'));
-        return;
-      }
-      const rawReader = new FileReader();
-      rawReader.onload = () => {
-        if (typeof rawReader.result === 'string') {
-          resolve(rawReader.result);
-        } else {
-          reject(new Error('Could not read file.'));
-        }
-      };
-      rawReader.onerror = () => reject(new Error('Failed to read selected file.'));
-      rawReader.readAsDataURL(file);
-      return;
-    }
+import { compressImageFile } from './imageCompressor';
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDimension || height > maxDimension) {
-          if (width >= height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(reader.result as string);
-          return;
-        }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.onerror = () => reject(new Error('Invalid image file selected.'));
-      img.src = reader.result as string;
-    };
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
-    reader.readAsDataURL(file);
+export async function fileToCompressedDataUrl(
+  file: File,
+  maxDimension = 800,
+  quality = 0.82
+): Promise<string> {
+  const result = await compressImageFile(file, {
+    maxDimension,
+    initialQuality: quality,
+    maxSizeBytes: 300 * 1024,
   });
+  return result.dataUrl;
 }
 
 export function computeLetterGrade(scoreOutOf100: number): string {

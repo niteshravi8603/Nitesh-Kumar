@@ -115,12 +115,16 @@ export const DashboardHeaderAndStats: React.FC<TopHeaderProps> = ({ onOpenMobile
         </div>
 
         {/* Center/Right Zone: "Created by Nitesh Kumar" Branding + Session + Role + Auth */}
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-          {/* Author Attribution */}
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold tracking-tight text-slate-800">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Author Attribution (Unboxed Typography) */}
+          <div className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0">
             <Code2 className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
             <span>Created by Nitesh Kumar</span>
           </div>
+
+          <span aria-hidden="true" className="hidden sm:inline text-slate-300">
+            ·
+          </span>
 
           {/* Module 3: In-App "Ask AI / Change Us" Customization Trigger (Strictly Main Admin Only) */}
           {isCurrentUserAdmin && (
@@ -136,9 +140,9 @@ export const DashboardHeaderAndStats: React.FC<TopHeaderProps> = ({ onOpenMobile
           )}
 
           {/* Active Academic Session (Editable by Main Admin, Read-Only for Staff) */}
-          <div className="hidden md:inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+          <div className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0">
             <CalendarRange className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-            <span className="font-medium text-slate-500">Session:</span>
+            <span className="font-medium text-slate-500">Session</span>
             {isCurrentUserAdmin ? (
               <select
                 aria-label="Active Academic Session"
@@ -160,7 +164,7 @@ export const DashboardHeaderAndStats: React.FC<TopHeaderProps> = ({ onOpenMobile
           </div>
 
           {/* Role Indicator */}
-          <div className="hidden lg:inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+          <div className="hidden lg:inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0">
             <Shield className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
             <span>{ROLE_META[currentRole].shortLabel}</span>
           </div>
@@ -174,7 +178,7 @@ export const DashboardHeaderAndStats: React.FC<TopHeaderProps> = ({ onOpenMobile
                 ? 'Syncing changes to Cloud Firestore'
                 : 'Cloud Database Status'
             }
-            className={`hidden xl:inline-flex items-center gap-1.5 text-xs font-semibold ${
+            className={`hidden xl:inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
               cloudSyncStatus === 'quota-exceeded' || cloudSyncStatus === 'error'
                 ? 'text-amber-700'
                 : 'text-emerald-700'
@@ -193,7 +197,7 @@ export const DashboardHeaderAndStats: React.FC<TopHeaderProps> = ({ onOpenMobile
           </div>
 
           {/* Signed-in User + Sign Out */}
-          <div className="flex items-center gap-2 border-l border-slate-200 pl-2.5 sm:pl-3">
+          <div className="flex items-center gap-2.5 border-l border-slate-200 pl-3 shrink-0">
             <span className="hidden 2xl:inline-block max-w-[180px] truncate font-mono text-xs font-medium text-slate-500">
               {currentUserEmail}
             </span>

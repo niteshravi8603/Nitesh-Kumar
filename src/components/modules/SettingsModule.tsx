@@ -30,6 +30,7 @@ import {
 } from '../../types/erp';
 import { downloadFullBackupJson } from '../../utils/backupExport';
 import { formatTimestampDisplay } from '../../utils/formatters';
+import { createInstantPreviewUrl } from '../../utils/imageCompressor';
 
 export interface SettingsModuleProps {
   sectionMode?: 'school-settings' | 'database-backups' | 'all';
@@ -83,6 +84,13 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ sectionMode = 'a
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // Instant local preview in 0ms
+    const instantUrl = createInstantPreviewUrl(file);
+    if (instantUrl) {
+      setProfileForm((prev) => ({ ...prev, logoDataUrl: instantUrl }));
+    }
+
     setUploadingLogo(true);
     try {
       const uploaded = await uploadCloudMedia(file, 'school-logo', 'school_logo_main');
@@ -112,6 +120,13 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ sectionMode = 'a
   const handleSignatureUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // Instant local preview in 0ms
+    const instantUrl = createInstantPreviewUrl(file);
+    if (instantUrl) {
+      setProfileForm((prev) => ({ ...prev, signatureDataUrl: instantUrl }));
+    }
+
     setUploadingSignature(true);
     try {
       const uploaded = await uploadCloudMedia(file, 'school-logo', 'school_signature');
@@ -136,6 +151,13 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ sectionMode = 'a
   const handleStampUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // Instant local preview in 0ms
+    const instantUrl = createInstantPreviewUrl(file);
+    if (instantUrl) {
+      setProfileForm((prev) => ({ ...prev, stampDataUrl: instantUrl }));
+    }
+
     setUploadingStamp(true);
     try {
       const uploaded = await uploadCloudMedia(file, 'school-logo', 'school_stamp');
@@ -373,7 +395,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ sectionMode = 'a
                     onChange={(e) =>
                       setProfileForm((p) => ({ ...p, schoolName: e.target.value }))
                     }
-                    placeholder="RB PUBLIC SCHOOL"
+                    placeholder="NITESH SCHOOL MANAGEMENT SYSTEM"
                     className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/15"
                   />
                 </div>
@@ -858,13 +880,16 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ sectionMode = 'a
                   <Database className="h-5 w-5" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-bold tracking-tight text-slate-900">
                       Central Managed Cloud Storage
                     </h3>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                      Active · Hardcoded Central Backend
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                      Active Central Backend
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-slate-600">

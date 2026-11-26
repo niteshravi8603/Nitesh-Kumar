@@ -3,6 +3,8 @@ import { CheckCircle2, Feather, Stamp, Trash2, Upload } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { ModalShell } from './ui/ModalShell';
 
+import { createInstantPreviewUrl } from '../utils/imageCompressor';
+
 interface QuickSignatureVerificationControlProps {
   compact?: boolean;
   className?: string;
@@ -39,6 +41,15 @@ export const QuickSignatureVerificationControl: React.FC<QuickSignatureVerificat
     e.target.value = '';
     if (!file) return;
 
+    // Instant local preview
+    const instantUrl = createInstantPreviewUrl(file);
+    if (instantUrl) {
+      updateSchoolProfile({
+        ...db.schoolProfile,
+        signatureDataUrl: instantUrl,
+      });
+    }
+
     setUploadingSignature(true);
     try {
       const uploaded = await uploadCloudMedia(file, 'school-logo', 'school_signature');
@@ -59,6 +70,15 @@ export const QuickSignatureVerificationControl: React.FC<QuickSignatureVerificat
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    // Instant local preview
+    const instantUrl = createInstantPreviewUrl(file);
+    if (instantUrl) {
+      updateSchoolProfile({
+        ...db.schoolProfile,
+        stampDataUrl: instantUrl,
+      });
+    }
 
     setUploadingStamp(true);
     try {

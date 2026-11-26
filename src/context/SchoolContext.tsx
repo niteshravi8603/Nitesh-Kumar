@@ -9,7 +9,6 @@ import React, {
 } from 'react';
 import {
   onAuthStateChanged,
-  signInWithPopup,
   signOut,
   User as FirebaseUser,
 } from 'firebase/auth';
@@ -74,19 +73,23 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
   createUserWithEmailAndPassword,
   FIREBASE_PROJECT_ID,
   FIRESTORE_DATABASE_ID,
   firebaseAuth,
   firestoreDb,
+  getRedirectResult,
   googleAuthProvider,
   handleFirestoreError,
+  isAuthUserVerified,
   isQuotaExceededError,
   normalizeAuthorizedEmailsList,
   OperationType,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithRedirect,
   toSafeDocId,
   updateProfile,
 } from '../lib/firebase';
@@ -182,6 +185,8 @@ import {
 const LEGACY_DB_STORAGE_KEY = 'rb_public_school_db_v1';
 const PENDING_INVITE_SESSION_KEY = 'rb_erp_pending_invite_v1';
 const PENDING_SCHOOL_REG_SESSION_KEY = 'rb_erp_pending_school_reg_v1';
+const GOOGLE_REDIRECT_PENDING_KEY = 'rb_erp_google_redirect_pending_v1';
+const GOOGLE_REDIRECT_MODE_KEY = 'rb_erp_google_redirect_mode_v1';
 
 function getUiCustomizationCacheKey(schoolId: string | null): string {
   return schoolId ? `rb_erp_ui_cfg_${schoolId}` : 'rb_erp_ui_cfg_guest';
@@ -852,12 +857,15 @@ interface SchoolContextValue {
     dataUrl: string
   ) => Promise<void>;
 
-  // Auth Actions (Google + Email/Password)
+  // Auth Actions (Google Redirect + Email/Password)
   cloudSyncStatus: CloudSyncStatus;
   authorizedStaffEmails: string[];
   firebaseProjectId: string;
   firestoreDatabaseId: string;
-  signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  googleRedirectPending: boolean;
+  googleAuthError: string | null;
+  clearGoogleAuthError: () => void;
+  signInWithGoogle: (mode?: 'main_admin' | 'invite') => Promise<{ ok: boolean; error?: string }>;
   signInWithEmail: (
     email: string,
     password: string
@@ -923,8 +931,16 @@ interface SchoolContextValue {
   uploadCloudMedia: (
     file: File,
     category: MediaCategory,
-    recordRef: string
-  ) => Promise<{ storedUrl: string; displayUrl: string }>;
+    recordRef: string,
+    onProgress?: (percent: number, statusText: string) => void
+  ) => Promise<{
+    storedUrl: string;
+    displayUrl: string;
+    storageBackend?: string;
+    reductionPercent?: number;
+    fileSizeKB?: number;
+    originalSizeKB?: number;
+  }>;
 
   activeModule: ModuleId;
   setActiveModule: (module: ModuleId) => void;
@@ -1094,6 +1110,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isCurrentUserAuthorized, setIsCurrentUserAuthorized] = useState<boolean>(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('initializing');
   const [cloudInitNonce, setCloudInitNonce] = useState<number>(0);
+  const [googleRedirectPending, setGoogleRedirectPending] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
 
   const [cloudBinding, setCloudBinding] = useState<DynamicCloudBinding>(() =>
     normalizeCloudBinding({ provider: 'managed', apiUrl: '', publicKey: '' })
@@ -1181,14 +1205,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [staffInvites]);
 
   const needsEmailVerification = useMemo<boolean>(() => {
-    return Boolean(firebaseUser && firebaseUser.email && !firebaseUser.emailVerified);
+    return Boolean(firebaseUser && firebaseUser.email && !isAuthUserVerified(firebaseUser));
   }, [firebaseUser]);
 
   const needsSchoolOnboarding = useMemo<boolean>(() => {
     return Boolean(
       authReady &&
         firebaseUser &&
-        firebaseUser.emailVerified &&
+        isAuthUserVerified(firebaseUser) &&
         !isCurrentUserAuthorized &&
         userMemberships.length === 0 &&
         !pendingInviteParams
@@ -1205,7 +1229,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (
       !authReady ||
       !firebaseUser ||
-      !firebaseUser.emailVerified ||
+      !isAuthUserVerified(firebaseUser) ||
       !isCurrentUserAuthorized ||
       !activeSchoolId ||
       pendingInviteParams
@@ -1399,33 +1423,133 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   useEffect(() => {
     let cancelled = false;
+    let unsubAuth: (() => void) | null = null;
 
-    const unsubAuth = onAuthStateChanged(firebaseAuth, async (user) => {
+    const initAuthWithRedirect = async () => {
+      let wasRedirectReturn = false;
+      let redirectMode: 'main_admin' | 'invite' | null = null;
+      try {
+        wasRedirectReturn = sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
+        const rawMode = sessionStorage.getItem(GOOGLE_REDIRECT_MODE_KEY);
+        redirectMode = rawMode === 'main_admin' || rawMode === 'invite' ? rawMode : null;
+      } catch {
+        // ignore storage errors
+      }
+      if (wasRedirectReturn) {
+        setGoogleRedirectPending(true);
+      }
+
+      try {
+        const redirectResult = await getRedirectResult(firebaseAuth);
+        if (cancelled) return;
+        try {
+          sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+          sessionStorage.removeItem(GOOGLE_REDIRECT_MODE_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        setGoogleRedirectPending(false);
+
+        if (redirectResult?.user) {
+          const rUser = redirectResult.user;
+          if (!rUser.email || !rUser.emailVerified) {
+            await signOut(firebaseAuth).catch(() => {});
+            const errText =
+              'A verified Google account email is required to access school records.';
+            setGoogleAuthError(errText);
+            notify('error', 'Google Account Verification Required', errText);
+          } else {
+            setGoogleAuthError(null);
+            if (
+              redirectMode === 'main_admin' &&
+              rUser.email.trim().toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+            ) {
+              const existing = await fetchUserMemberships(rUser.uid).catch(() => []);
+              if (existing.length === 0) {
+                notify(
+                  'error',
+                  'Restricted Master Admin Access',
+                  `Main Admin login is authorized strictly for ${BOOTSTRAPPED_ADMIN_EMAIL.toUpperCase()} (+91 8603219331).`
+                );
+              } else {
+                notify(
+                  'success',
+                  'Signed In Successfully',
+                  `Welcome back, ${rUser.displayName || rUser.email}.`
+                );
+              }
+            } else {
+              notify(
+                'success',
+                'Google Authentication Verified',
+                `Signed in as ${rUser.email}. Redirecting to your dashboard...`
+              );
+            }
+          }
+        }
+      } catch (redirectErr) {
+        if (cancelled) return;
+        try {
+          sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+          sessionStorage.removeItem(GOOGLE_REDIRECT_MODE_KEY);
+        } catch {
+          // ignore
+        }
+        setGoogleRedirectPending(false);
+        const msg = redirectErr instanceof Error ? redirectErr.message : String(redirectErr);
+        let friendly = 'Google redirect sign-in failed. Please try again.';
+        if (msg.includes('auth/unauthorized-domain')) {
+          friendly = `This domain (${window.location.hostname}) is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
+        } else if (msg.includes('auth/account-exists-with-different-credential')) {
+          friendly =
+            'This email uses Password authentication. Switch to the Staff & Internal User Login tab and sign in with your password.';
+        } else if (msg.includes('auth/operation-not-supported-in-this-environment')) {
+          friendly =
+            'Google redirect sign-in requires opening this app in a standard browser tab with cookies enabled.';
+        } else if (msg.includes('auth/network-request-failed')) {
+          friendly =
+            'Network error while completing Google sign-in. Verify your connection and retry.';
+        }
+        setGoogleAuthError(friendly);
+        notify('error', 'Google Authentication Failed', friendly);
+      }
+
       if (cancelled) return;
-      setFirebaseUser(user);
 
-      if (!user || !user.email) {
-        setUserMemberships([]);
-        setActiveSchoolId(null);
-        setTenantMeta(null);
-        setSchoolMembers([]);
-        setStaffInvites([]);
-        setIsCurrentUserAuthorized(false);
-        setPendingInviteDoc(null);
-        setPendingInviteStatus(pendingInviteParams ? 'ready' : 'none');
-        setCloudSyncStatus('unauthenticated');
-        setAuthReady(true);
-        return;
-      }
+      unsubAuth = onAuthStateChanged(firebaseAuth, async (user) => {
+        if (cancelled) return;
+        setFirebaseUser(user);
 
-      if (!user.emailVerified) {
-        setUserMemberships([]);
-        setActiveSchoolId(null);
-        setIsCurrentUserAuthorized(false);
-        setCloudSyncStatus('needs-verification');
-        setAuthReady(true);
-        return;
-      }
+        if (!user || !user.email) {
+          dbRef.current = createEmptyDatabase();
+          setDbState(dbRef.current);
+          setAuthorizedStaffEmails([]);
+          authorizedEmailsRef.current = [];
+          setAiCustomizationState(DEFAULT_AI_CUSTOMIZATION);
+          aiCustomizationRef.current = DEFAULT_AI_CUSTOMIZATION;
+          setPhotoOverrides({});
+          setUserMemberships([]);
+          setActiveSchoolId(null);
+          setTenantMeta(null);
+          setSchoolMembers([]);
+          setStaffInvites([]);
+          setIsCurrentUserAuthorized(false);
+          setActiveModuleState('dashboard');
+          setPendingInviteDoc(null);
+          setPendingInviteStatus(pendingInviteParams ? 'ready' : 'none');
+          setCloudSyncStatus('unauthenticated');
+          setAuthReady(true);
+          return;
+        }
+
+        if (!isAuthUserVerified(user)) {
+          setUserMemberships([]);
+          setActiveSchoolId(null);
+          setIsCurrentUserAuthorized(false);
+          setCloudSyncStatus('needs-verification');
+          setAuthReady(true);
+          return;
+        }
 
       setCloudSyncStatus('initializing');
 
@@ -1549,18 +1673,31 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const mergedMemberships: UserSchoolMembership[] = [...managedMemberships];
         if (masterProfile && masterProfile.activeSchoolId) {
           bindingsBySchoolRef.current[masterProfile.activeSchoolId] = masterProfile.binding;
-          if (!mergedMemberships.some((m) => m.schoolId === masterProfile.activeSchoolId)) {
-            mergedMemberships.unshift({
-              id: `${user.uid}_${masterProfile.activeSchoolId}`,
-              uid: user.uid,
-              schoolId: masterProfile.activeSchoolId,
-              schoolName: masterProfile.schoolName || 'School ERP Workspace',
-              role: masterProfile.role || 'main_admin',
-              email: user.email.toLowerCase(),
-              displayName: masterProfile.displayName || user.displayName || '',
-              createdAt: masterProfile.createdAt,
-              updatedAt: masterProfile.updatedAt,
-            });
+          const alreadyListed = mergedMemberships.some(
+            (m) => m.schoolId === masterProfile.activeSchoolId
+          );
+          if (!alreadyListed) {
+            // Only fall back to master_accounts on managed cloud if the member doc still exists
+            const confirmedMember = isExternalDynamicCloud(masterProfile.binding)
+              ? null
+              : await fetchMemberRoleDoc(masterProfile.activeSchoolId, user.uid);
+            if (isExternalDynamicCloud(masterProfile.binding) || confirmedMember) {
+              mergedMemberships.unshift({
+                id: `${user.uid}_${masterProfile.activeSchoolId}`,
+                uid: user.uid,
+                schoolId: masterProfile.activeSchoolId,
+                schoolName: masterProfile.schoolName || 'School ERP Workspace',
+                role: confirmedMember?.role || masterProfile.role || 'main_admin',
+                email: user.email.toLowerCase(),
+                displayName:
+                  confirmedMember?.displayName ||
+                  masterProfile.displayName ||
+                  user.displayName ||
+                  '',
+                createdAt: masterProfile.createdAt,
+                updatedAt: masterProfile.updatedAt,
+              });
+            }
           }
         }
         setUserMemberships(mergedMemberships);
@@ -1714,13 +1851,18 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAuthReady(true);
         console.error('Multi-tenant initialization error:', err);
       }
-    });
+      });
+    };
+
+    void initAuthWithRedirect();
 
     return () => {
       cancelled = true;
-      unsubAuth();
+      if (unsubAuth) {
+        unsubAuth();
+      }
     };
-  }, [cloudInitNonce, pendingInviteParams]);
+  }, [cloudInitNonce, pendingInviteParams, notify]);
 
   // =========================================================================
   // 2. REAL-TIME TENANT LISTENERS FOR ACTIVE SCHOOL (/schools/{activeSchoolId})
@@ -1731,7 +1873,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       !authReady ||
       !firebaseUser ||
       !firebaseUser.email ||
-      !firebaseUser.emailVerified ||
+      !isAuthUserVerified(firebaseUser) ||
       !isCurrentUserAuthorized ||
       !activeSchoolId ||
       pendingInviteParams
@@ -2070,8 +2212,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
         (snap) => {
           if (snap.empty) return;
-          const rawList = snap.docs.map((d) => {
-            const data = d.data();
+          const rawList = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
+            .map((d) => {
+              const data = d.data();
             return {
               id: data.id || d.id,
               name: data.name,
@@ -2100,8 +2244,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
         (snap) => {
           if (snap.empty) return;
-          const list: ClassAllocation[] = snap.docs.map((d) => {
-            const data = d.data();
+          const list: ClassAllocation[] = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
+            .map((d) => {
+              const data = d.data();
             return {
               id: data.id || d.id,
               className: data.className,
@@ -2126,8 +2272,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
         (snap) => {
           if (snap.empty) return;
-          const list: ClassSessionFeeRate[] = snap.docs.map((d) => {
-            const data = d.data();
+          const list: ClassSessionFeeRate[] = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
+            .map((d) => {
+              const data = d.data();
             return {
               className: data.className,
               academicSession: data.academicSession,
@@ -2157,6 +2305,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (snap) => {
           const urlMap: Record<string, { photoUrl: string; aadhaarDocUrl: string }> = {};
           const students = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
             .map((d) => {
               const data = d.data();
               const sid = data.id || d.id;
@@ -2236,6 +2385,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
         (snap) => {
           const fees: FeeRecord[] = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
             .map((d) => {
               const data = d.data();
               return {
@@ -2272,8 +2422,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           where('authorizedEmails', 'array-contains', userEmail)
         ),
         (snap) => {
-          const routes = snap.docs.map((d) => {
-            const data = d.data();
+          const routes = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
+            .map((d) => {
+              const data = d.data();
             return normalizeRoute({
               id: data.id || d.id,
               routeName: data.routeName,
@@ -2302,6 +2454,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (snap) => {
           const staffUrlMap: Record<string, string> = {};
           const staff = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
             .map((d) => {
               const data = d.data();
               const stfId = data.id || d.id;
@@ -2353,6 +2506,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const attendance: Record<string, DailyAttendanceSheet> = {};
           snap.docs.forEach((d) => {
             const data = d.data();
+            if (data.schoolId && data.schoolId !== schoolId) return;
             const key = data.key || d.id;
             attendance[key] = {
               key,
@@ -2384,6 +2538,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
         (snap) => {
           const exams = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
             .map((d) => {
               const data = d.data();
               return normalizeExam({
@@ -2423,8 +2578,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           where('authorizedEmails', 'array-contains', userEmail)
         ),
         (snap) => {
-          const marksheets: StudentExamMarksheet[] = snap.docs.map((d) => {
-            const data = d.data();
+          const marksheets: StudentExamMarksheet[] = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
+            .map((d) => {
+              const data = d.data();
             return {
               id: data.id || d.id,
               examId: data.examId,
@@ -2470,8 +2627,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           where('authorizedEmails', 'array-contains', userEmail)
         ),
         (snap) => {
-          const grades: ExamGradeRecord[] = snap.docs.map((d) => {
-            const data = d.data();
+          const grades: ExamGradeRecord[] = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
+            .map((d) => {
+              const data = d.data();
             return {
               id: data.id || d.id,
               studentId: data.studentId,
@@ -2508,6 +2667,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
         (snap) => {
           const notices: NoticeItem[] = snap.docs
+            .filter((d) => !d.data().schoolId || d.data().schoolId === schoolId)
             .map((d) => {
               const data = d.data();
               return {
@@ -2573,7 +2733,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (
       !authReady ||
       !firebaseUser ||
-      !firebaseUser.emailVerified ||
+      !isAuthUserVerified(firebaseUser) ||
       !isCurrentUserAuthorized ||
       !activeSchoolId ||
       currentRole !== 'main_admin'
@@ -2693,36 +2853,49 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCloudInitNonce((n) => n + 1);
   }, []);
 
-  const signInWithGoogle = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
-    try {
-      const previousUid = firebaseAuth.currentUser?.uid;
-      const cred = await signInWithPopup(firebaseAuth, googleAuthProvider);
-      if (!cred.user.email || !cred.user.emailVerified) {
-        await signOut(firebaseAuth);
-        return {
-          ok: false,
-          error: 'A verified Google account email is required to access school records.',
-        };
-      }
-      if (previousUid === cred.user.uid) {
-        setCloudSyncStatus('initializing');
-        setCloudInitNonce((n) => n + 1);
-      }
-      return { ok: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('auth/popup-closed-by-user')) {
-        return { ok: false, error: 'Google sign-in popup was closed before completing login.' };
-      }
-      if (msg.includes('auth/cancelled-popup-request')) {
-        return { ok: false };
-      }
-      return {
-        ok: false,
-        error: 'Google authentication failed. Ensure popups are allowed for this window.',
-      };
-    }
+  const clearGoogleAuthError = useCallback(() => {
+    setGoogleAuthError(null);
   }, []);
+
+  const signInWithGoogle = useCallback(
+    async (
+      mode: 'main_admin' | 'invite' = 'main_admin'
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        setGoogleAuthError(null);
+        setGoogleRedirectPending(true);
+        try {
+          sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+          sessionStorage.setItem(GOOGLE_REDIRECT_MODE_KEY, mode);
+        } catch {
+          // ignore storage errors
+        }
+        await signInWithRedirect(firebaseAuth, googleAuthProvider);
+        return { ok: true };
+      } catch (err) {
+        setGoogleRedirectPending(false);
+        try {
+          sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+          sessionStorage.removeItem(GOOGLE_REDIRECT_MODE_KEY);
+        } catch {
+          // ignore
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        let friendly =
+          'Could not initiate Google Sign-In redirect. Please check your connection and try again.';
+        if (msg.includes('auth/unauthorized-domain')) {
+          friendly = `This domain (${window.location.hostname}) is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
+        } else if (msg.includes('auth/operation-not-supported-in-this-environment')) {
+          friendly =
+            'Google redirect is blocked inside this embedded context. Open the app in a standard browser tab.';
+        }
+        setGoogleAuthError(friendly);
+        notify('error', 'Google Sign-In Failed', friendly);
+        return { ok: false, error: friendly };
+      }
+    },
+    [notify]
+  );
 
   const signInWithEmail = useCallback(
     async (
@@ -2731,14 +2904,20 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ): Promise<{ ok: boolean; error?: string; needsVerification?: boolean }> => {
       const cleanEmail = email.trim();
       if (!cleanEmail || !password) {
-        return { ok: false, error: 'Enter both your email address and password.' };
+        return { ok: false, error: 'Enter both your Staff Email / Login ID and password.' };
       }
       try {
+        setGoogleAuthError(null);
         const cred = await signInWithEmailAndPassword(firebaseAuth, cleanEmail, password);
-        if (!cred.user.emailVerified) {
+        if (!isAuthUserVerified(cred.user)) {
           return { ok: true, needsVerification: true };
         }
         setCloudInitNonce((n) => n + 1);
+        notify(
+          'success',
+          'Credentials Verified',
+          `Signed in as ${cred.user.email}. Opening your school workspace...`
+        );
         return { ok: true, needsVerification: false };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -2746,17 +2925,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             ok: false,
             error:
-              'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method → Email/Password). Use "Continue with Google" or enable Email/Password in Firebase Console.',
+              'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method → Email/Password).',
           };
         }
         if (
           msg.includes('auth/invalid-credential') ||
           msg.includes('auth/wrong-password') ||
-          msg.includes('auth/user-not-found')
+          msg.includes('auth/user-not-found') ||
+          msg.includes('auth/invalid-email')
         ) {
           return {
             ok: false,
-            error: 'Invalid email or password. Check your credentials or register a new account.',
+            error:
+              'Invalid Staff Email/ID or password. Verify credentials generated by your School Main Admin.',
+          };
+        }
+        if (msg.includes('auth/user-disabled')) {
+          return {
+            ok: false,
+            error: 'This staff account has been disabled by the administrator.',
           };
         }
         if (msg.includes('auth/too-many-requests')) {
@@ -2765,10 +2952,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             error: 'Too many login attempts. Please wait a moment and try again.',
           };
         }
-        return { ok: false, error: 'Email sign-in failed. Please verify your credentials.' };
+        return { ok: false, error: 'Staff sign-in failed. Please verify your credentials.' };
       }
     },
-    []
+    [notify]
   );
 
   const registerWithEmail = useCallback(
@@ -2924,7 +3111,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     ): Promise<{ ok: boolean; schoolId?: string; error?: string }> => {
       const user = firebaseAuth.currentUser;
-      if (!user || !user.email || !user.emailVerified) {
+      if (!user || !user.email || !isAuthUserVerified(user)) {
         return {
           ok: false,
           error: 'Sign in with a verified account before registering a school workspace.',
@@ -3239,7 +3426,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     error?: string;
   }> => {
     const user = firebaseAuth.currentUser;
-    if (!user || !user.email || !user.emailVerified) {
+    if (!user || !user.email || !isAuthUserVerified(user)) {
       return { ok: false, error: 'Verify your account first to accept this invitation.' };
     }
     if (!pendingInviteParams || !pendingInviteDoc) {
@@ -3535,6 +3722,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // 2. Create the user in Firebase Auth using a secondary Firebase app instance
       let createdStaffUid = '';
+      let emailAlreadyInUse = false;
       const tempAppName = `prov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       let tempApp: ReturnType<typeof initializeApp> | null = null;
 
@@ -3549,13 +3737,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch (authErr: unknown) {
         const msg = authErr instanceof Error ? authErr.message : String(authErr);
         if (msg.includes('auth/email-already-in-use')) {
-          notify(
-            'info',
-            'Firebase Auth Account Exists',
-            `An account for ${cleanEmail} already exists in Firebase Auth. School access invite generated and pre-authorized.`
-          );
+          emailAlreadyInUse = true;
         } else {
-          console.warn('Direct secondary auth account creation notice:', msg);
+          setCloudSyncStatus('live');
+          return {
+            ok: false,
+            error: msg || 'Could not create staff login account in Firebase Authentication.',
+          };
         }
       } finally {
         if (tempApp) {
@@ -3563,14 +3751,32 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      // 3. Claim the invite and register member in Cloud Firestore
+      if (emailAlreadyInUse) {
+        setCloudSyncStatus('live');
+        notify(
+          'info',
+          'Login Already Exists — Invite Pre-Authorized',
+          `${cleanEmail} already has a Firebase login. Share the Registration Link below so they can claim their ${ROLE_META[input.role].shortLabel} seat with their existing password.`
+        );
+        return {
+          ok: true,
+          generatedPassword: undefined,
+        };
+      }
+
+      // 3. Claim the invite and register member in Cloud Firestore atomically under Main Admin authority
       if (createdStaffUid) {
         try {
-          const membership = await acceptStaffInviteInCloud(schoolId, inviteRes, {
-            uid: createdStaffUid,
-            email: cleanEmail,
-            displayName: cleanName,
-          });
+          const membership = await acceptStaffInviteInCloud(
+            schoolId,
+            inviteRes,
+            {
+              uid: createdStaffUid,
+              email: cleanEmail,
+              displayName: cleanName,
+            },
+            currentAdmin.uid
+          );
 
           const newMember: SchoolMemberRecord = {
             uid: createdStaffUid,
@@ -3605,7 +3811,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             )
           );
         } catch (claimErr) {
-          console.warn('Direct member claim notice:', claimErr);
+          setCloudSyncStatus('live');
+          const errMsg =
+            claimErr instanceof Error
+              ? claimErr.message
+              : 'Could not save staff role assignment to Cloud Firestore.';
+          notify('error', 'Staff Provisioning Failed', errMsg);
+          return {
+            ok: false,
+            error: errMsg,
+          };
         }
       }
 
@@ -3613,7 +3828,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       notify(
         'success',
         'Staff Account Provisioned',
-        `Login credentials created for ${cleanName} (${ROLE_META[input.role].label}).`
+        `Login credentials created for ${cleanName} (${ROLE_META[input.role].label}). They can now sign in with Email & Password.`
       );
 
       return {
@@ -4254,16 +4469,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (
       file: File,
       category: MediaCategory,
-      recordRef: string
-    ): Promise<{ storedUrl: string; displayUrl: string }> => {
-      if (isExternalDynamicCloud(cloudBindingRef.current)) {
-        const maxDim = category === 'student-aadhaar' ? 900 : 420;
-        const quality = category === 'school-logo' ? 0.85 : 0.76;
-        const dataUrl = await fileToCompressedDataUrl(file, maxDim, quality);
-        cacheResolvedDataUrl(dataUrl, dataUrl);
-        return { storedUrl: dataUrl, displayUrl: dataUrl };
-      }
-
+      recordRef: string,
+      onProgress?: (percent: number, statusText: string) => void
+    ): Promise<{
+      storedUrl: string;
+      displayUrl: string;
+      storageBackend?: string;
+      reductionPercent?: number;
+      fileSizeKB?: number;
+      originalSizeKB?: number;
+    }> => {
       const schoolId = activeSchoolIdRef.current || '';
       const ownerEmail = tenantMetaRef.current?.ownerEmail;
       const uploaded = await uploadSchoolMediaFile(
@@ -4272,12 +4487,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         category,
         recordRef,
         authorizedEmailsRef.current,
-        ownerEmail
+        ownerEmail,
+        onProgress
       );
       displayToStoredMediaRef.current.set(uploaded.displayUrl, uploaded.storedUrl);
       return {
         storedUrl: uploaded.storedUrl,
         displayUrl: uploaded.displayUrl,
+        storageBackend: uploaded.storageBackend,
+        reductionPercent: uploaded.reductionPercent,
+        fileSizeKB: uploaded.fileSizeKB,
+        originalSizeKB: uploaded.originalSizeKB,
       };
     },
     []
@@ -7428,6 +7648,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       authorizedStaffEmails,
       firebaseProjectId: FIREBASE_PROJECT_ID,
       firestoreDatabaseId: FIRESTORE_DATABASE_ID,
+      googleRedirectPending,
+      googleAuthError,
+      clearGoogleAuthError,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
@@ -7569,6 +7792,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       saveQuickPersonPhoto,
       cloudSyncStatus,
       authorizedStaffEmails,
+      googleRedirectPending,
+      googleAuthError,
+      clearGoogleAuthError,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,

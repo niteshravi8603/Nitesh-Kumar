@@ -959,6 +959,19 @@ service cloud.firestore {
                 'status', 'updatedAt'
               ])
             )
+            ||
+            // Action 3: Main Admin completing direct staff credential provisioning atomically (pending -> accepted)
+            (
+              existing().status == 'pending'
+              && incoming().status == 'accepted'
+              && incoming().role == existing().role
+              && isSchoolMainAdmin(schoolId)
+              && isValidId(incoming().acceptedByUid)
+              && existsAfter(/databases/$(database)/documents/schools/$(schoolId)/members/$(incoming().acceptedByUid))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'acceptedByUid', 'updatedAt'
+              ])
+            )
           );
         allow delete: if isVerifiedUser()
           && isValidId(schoolId)

@@ -561,10 +561,12 @@ export async function createStaffInviteInCloud(
 export async function acceptStaffInviteInCloud(
   schoolId: string,
   invite: StaffInviteRecord,
-  user: { uid: string; email: string; displayName?: string | null }
+  user: { uid: string; email: string; displayName?: string | null },
+  callerUid?: string
 ): Promise<UserSchoolMembership> {
   const safeSchoolId = toSafeDocId(schoolId);
   const uid = user.uid;
+  const auditUid = callerUid || uid;
   const userEmailLower = user.email.trim().toLowerCase();
 
   if (invite.invitedEmail.trim().toLowerCase() !== userEmailLower) {
@@ -629,7 +631,7 @@ export async function acceptStaffInviteInCloud(
   if (invite.role === 'accountant') {
     batch.update(doc(firestoreDb, 'schools', safeSchoolId), {
       accountantCount: increment(1),
-      updatedByUid: uid,
+      updatedByUid: auditUid,
       updatedAt: serverTimestamp(),
     });
   }

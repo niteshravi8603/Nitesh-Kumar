@@ -19,6 +19,7 @@ import {
   Receipt,
   Wand2,
   UploadCloud,
+  ShieldCheck,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { GLOBAL_APP_TITLE } from '../TopBrandContactBar';
@@ -41,6 +42,7 @@ export const DashboardOverviewModule: React.FC = () => {
   const {
     db,
     dueOverview,
+    schoolMembers,
     canAccessModule,
     canManageStudents,
     canManageFees,
@@ -58,7 +60,10 @@ export const DashboardOverviewModule: React.FC = () => {
   const totalOutstandingDues = dueOverview.totalOutstandingDues;
 
   const recentReceipts = [...db.fees]
-    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.receiptNo.localeCompare(a.receiptNo))
+    .sort(
+      (a, b) =>
+        (b.date || '').localeCompare(a.date || '') || b.receiptNo.localeCompare(a.receiptNo)
+    )
     .slice(0, 5);
 
   const recentNotices = [...db.notices]
@@ -101,6 +106,17 @@ export const DashboardOverviewModule: React.FC = () => {
     },
     {
       serial: '05',
+      id: 'team-access',
+      title: 'Staff & User Management',
+      description: 'Create staff login credentials, roles & access permissions',
+      metric: `${schoolMembers.length || 1} Users`,
+      icon: ShieldCheck,
+      accentBg: 'bg-indigo-50',
+      accentText: 'text-indigo-600',
+      hoverBorder: 'hover:border-indigo-300',
+    },
+    {
+      serial: '06',
       id: 'exams',
       title: 'Exam Management',
       description: 'Configure exams, subject min/max marks & datesheets',
@@ -111,7 +127,7 @@ export const DashboardOverviewModule: React.FC = () => {
       hoverBorder: 'hover:border-amber-300',
     },
     {
-      serial: '06',
+      serial: '07',
       id: 'admit-cards',
       title: 'Admit Cards',
       description: 'Download & print official student-wise exam hall tickets',
@@ -122,9 +138,9 @@ export const DashboardOverviewModule: React.FC = () => {
       hoverBorder: 'hover:border-rose-300',
     },
     {
-      serial: '07',
+      serial: '08',
       id: 'marksheets',
-      title: 'Marksheets',
+      title: 'Marksheets & Marks',
       description: 'Automated grading, pass/fail analytics & A4 report cards',
       metric: `${db.marksheets.length} Issued`,
       icon: Award,
@@ -133,7 +149,7 @@ export const DashboardOverviewModule: React.FC = () => {
       hoverBorder: 'hover:border-fuchsia-300',
     },
     {
-      serial: '08',
+      serial: '09',
       id: 'fees',
       title: 'Fee Management',
       description: 'Class fee schedules, instant receipts & deactive fee freeze',
@@ -144,7 +160,7 @@ export const DashboardOverviewModule: React.FC = () => {
       hoverBorder: 'hover:border-teal-300',
     },
     {
-      serial: '09',
+      serial: '10',
       id: 'sessions',
       title: 'Session & Promotion',
       description: 'Academic year setup & automated batch class promotion',
@@ -155,7 +171,7 @@ export const DashboardOverviewModule: React.FC = () => {
       hoverBorder: 'hover:border-blue-300',
     },
     {
-      serial: '10',
+      serial: '11',
       id: 'settings',
       title: 'School Settings',
       description: 'School name, official emblem, Principal & Director details',
@@ -166,20 +182,37 @@ export const DashboardOverviewModule: React.FC = () => {
       hoverBorder: 'hover:border-orange-300',
     },
     {
-      serial: '11',
+      serial: '12',
       id: 'backups',
       title: 'Database & Backups',
-      description: 'Cloud Firestore sync, staff RBAC & Excel/JSON exports',
+      description: 'Cloud Firestore sync, tenant storage & Excel/JSON exports',
       metric: 'Cloud Live',
       icon: Database,
       accentBg: 'bg-sky-50',
       accentText: 'text-sky-600',
       hoverBorder: 'hover:border-sky-300',
     },
+    {
+      serial: '13',
+      id: 'data-import',
+      title: 'Bulk Data Migration',
+      description: 'Import students, staff & historical fee ledgers via Excel/CSV',
+      metric: 'Import Tool',
+      icon: UploadCloud,
+      accentBg: 'bg-emerald-50',
+      accentText: 'text-emerald-600',
+      hoverBorder: 'hover:border-emerald-300',
+    },
   ];
   const quickDirectoryCards = allQuickDirectoryCards.filter((card) =>
     canAccessModule(card.id)
   );
+
+  const hasSecondaryShortcuts =
+    canAccessModule('attendance') ||
+    canAccessModule('transport') ||
+    canAccessModule('classes') ||
+    canAccessModule('notices');
 
   return (
     <section className="space-y-6">
@@ -187,17 +220,25 @@ export const DashboardOverviewModule: React.FC = () => {
       <div className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-xs font-bold text-indigo-700 tabular-nums">
-                ACTIVE SESSION {db.activeSession}
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+              <span className="font-mono font-semibold text-indigo-700 tabular-nums">
+                Active Session {db.activeSession}
               </span>
               {db.schoolProfile?.affiliationNo && (
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-medium text-slate-600 tabular-nums">
-                  Affiliation: {db.schoolProfile.affiliationNo}
-                </span>
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">
+                    Affiliation {db.schoolProfile.affiliationNo}
+                  </span>
+                </>
               )}
+              <span aria-hidden="true">·</span>
+              <span>{db.classes.length} Classes Active</span>
             </div>
-            <h2 className="mt-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            <h2
+              className="mt-1.5 font-display text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
+              style={{ textWrap: 'balance' }}
+            >
               {aiCustomization.dashboardBannerTitle?.trim()
                 ? aiCustomization.dashboardBannerTitle.trim()
                 : `${schoolName} — Administrative Overview`}
@@ -212,7 +253,7 @@ export const DashboardOverviewModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setAiDrawerOpen(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
               >
                 <Wand2 className="h-4 w-4" />
                 <span>Ask AI / Change Us</span>
@@ -222,7 +263,7 @@ export const DashboardOverviewModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveModule('admissions')}
-                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-700"
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
               >
                 <Users className="h-4 w-4" />
                 <span>{canManageStudents ? 'Manage Students' : 'Student Directory'}</span>
@@ -235,7 +276,7 @@ export const DashboardOverviewModule: React.FC = () => {
                   setFeeSubTab('ledger');
                   setActiveModule('fees');
                 }}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <Receipt className="h-4 w-4 text-emerald-600" />
                 <span>{canManageFees ? 'Collect Fee' : 'Fee Analytics'}</span>
@@ -245,7 +286,7 @@ export const DashboardOverviewModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveModule('data-import')}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <UploadCloud className="h-4 w-4 text-indigo-600" />
                 <span>Bulk Import (Excel/CSV)</span>
@@ -259,8 +300,12 @@ export const DashboardOverviewModule: React.FC = () => {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <button
           type="button"
-          onClick={() => setActiveModule('admissions')}
-          className="flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 hover:border-indigo-300 hover:shadow-xs"
+          onClick={() => canAccessModule('admissions') && setActiveModule('admissions')}
+          className={`flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 ${
+            canAccessModule('admissions')
+              ? 'cursor-pointer hover:border-indigo-300 hover:shadow-xs'
+              : 'cursor-default'
+          }`}
         >
           <div>
             <p className="text-xs font-medium text-slate-500">Active Students</p>
@@ -280,8 +325,12 @@ export const DashboardOverviewModule: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setActiveModule('staff')}
-          className="flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 hover:border-emerald-300 hover:shadow-xs"
+          onClick={() => canAccessModule('staff') && setActiveModule('staff')}
+          className={`flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 ${
+            canAccessModule('staff')
+              ? 'cursor-pointer hover:border-emerald-300 hover:shadow-xs'
+              : 'cursor-default'
+          }`}
         >
           <div>
             <p className="text-xs font-medium text-slate-500">Registered Staff &amp; Faculty</p>
@@ -300,10 +349,16 @@ export const DashboardOverviewModule: React.FC = () => {
         <button
           type="button"
           onClick={() => {
-            setFeeSubTab('ledger');
-            setActiveModule('fees');
+            if (canAccessModule('fees')) {
+              setFeeSubTab('ledger');
+              setActiveModule('fees');
+            }
           }}
-          className="flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 hover:border-teal-300 hover:shadow-xs"
+          className={`flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 ${
+            canAccessModule('fees')
+              ? 'cursor-pointer hover:border-teal-300 hover:shadow-xs'
+              : 'cursor-default'
+          }`}
         >
           <div>
             <p className="text-xs font-medium text-slate-500">Total Fee Collected</p>
@@ -322,10 +377,16 @@ export const DashboardOverviewModule: React.FC = () => {
         <button
           type="button"
           onClick={() => {
-            setFeeSubTab('dues');
-            setActiveModule('fees');
+            if (canAccessModule('fees')) {
+              setFeeSubTab('dues');
+              setActiveModule('fees');
+            }
           }}
-          className="flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 hover:border-rose-300 hover:shadow-xs"
+          className={`flex items-start justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-all duration-200 ${
+            canAccessModule('fees')
+              ? 'cursor-pointer hover:border-rose-300 hover:shadow-xs'
+              : 'cursor-default'
+          }`}
         >
           <div>
             <p className="text-xs font-medium text-slate-500">Active Outstanding Dues</p>
@@ -350,54 +411,64 @@ export const DashboardOverviewModule: React.FC = () => {
 
       {/* Numbered ERP Modules Quick-Launch Grid */}
       <div className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-col gap-1 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-base font-bold tracking-tight text-slate-900">
-              Control Modules Directory (02 – 11)
+              Control Modules Directory
             </h3>
             <p className="text-xs text-slate-500">
-              Jump directly to any core administrative, examination, or financial workflow
+              {quickDirectoryCards.length} authorized administrative, academic, and financial workflows
             </p>
           </div>
 
-          {/* Secondary Campus Operations Bar */}
-          <div className="mt-2 flex flex-wrap items-center gap-2 sm:mt-0">
-            <button
-              type="button"
-              onClick={() => setActiveModule('attendance')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
-            >
-              <CalendarCheck className="h-3.5 w-3.5 text-indigo-600" />
-              <span>Attendance</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModule('transport')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
-            >
-              <Bus className="h-3.5 w-3.5 text-amber-600" />
-              <span>Transport ({db.routes.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModule('classes')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
-            >
-              <LayoutGrid className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Classes ({db.classes.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModule('notices')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
-            >
-              <Bell className="h-3.5 w-3.5 text-rose-600" />
-              <span>Notices ({db.notices.length})</span>
-            </button>
-          </div>
+          {/* Secondary Campus Operations Bar (Role-Scoped) */}
+          {hasSecondaryShortcuts && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 sm:mt-0">
+              {canAccessModule('attendance') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('attendance')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                >
+                  <CalendarCheck className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>Attendance</span>
+                </button>
+              )}
+              {canAccessModule('transport') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('transport')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                >
+                  <Bus className="h-3.5 w-3.5 text-amber-600" />
+                  <span>Transport ({db.routes.length})</span>
+                </button>
+              )}
+              {canAccessModule('classes') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('classes')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Classes ({db.classes.length})</span>
+                </button>
+              )}
+              {canAccessModule('notices') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('notices')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                >
+                  <Bell className="h-3.5 w-3.5 text-rose-600" />
+                  <span>Notices ({db.notices.length})</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="mt-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {quickDirectoryCards.map((card) => {
             const Icon = card.icon;
             return (
@@ -448,24 +519,26 @@ export const DashboardOverviewModule: React.FC = () => {
               </h3>
               <p className="text-xs text-slate-500">Latest verified fee collections in ledger</p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setFeeSubTab('ledger');
-                setActiveModule('fees');
-              }}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800"
-            >
-              <span>Open Fee Ledger</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+            {canAccessModule('fees') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFeeSubTab('ledger');
+                  setActiveModule('fees');
+                }}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 whitespace-nowrap shrink-0"
+              >
+                <span>Open Fee Ledger</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {recentReceipts.length === 0 ? (
             <div className="py-10 text-center">
               <p className="text-sm font-medium text-slate-700">No fee receipts recorded yet</p>
               <p className="mt-1 text-xs text-slate-500">
-                Issue fee receipts from 08. Fee Management to view live transactions here.
+                Issue fee receipts from 09. Fee Management to view live transactions here.
               </p>
             </div>
           ) : (
@@ -517,14 +590,16 @@ export const DashboardOverviewModule: React.FC = () => {
               </h3>
               <p className="text-xs text-slate-500">Announcements &amp; circulars</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveModule('notices')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800"
-            >
-              <span>Notice Board</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+            {canAccessModule('notices') && (
+              <button
+                type="button"
+                onClick={() => setActiveModule('notices')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 whitespace-nowrap shrink-0"
+              >
+                <span>Notice Board</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {recentNotices.length === 0 ? (
@@ -538,15 +613,13 @@ export const DashboardOverviewModule: React.FC = () => {
             <div className="mt-3 divide-y divide-slate-100">
               {recentNotices.map((notice) => (
                 <div key={notice.id} className="py-3 first:pt-1 last:pb-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                      {notice.category}
-                    </span>
-                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="font-semibold text-indigo-700">{notice.category}</span>
+                    <span className="font-mono text-slate-400 tabular-nums">
                       {formatDateDisplay(notice.createdAt.slice(0, 10))}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs font-bold text-slate-900">{notice.title}</p>
+                  <p className="mt-1 text-xs font-bold text-slate-900">{notice.title}</p>
                   <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">{notice.body}</p>
                 </div>
               ))}
